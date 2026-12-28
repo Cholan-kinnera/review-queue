@@ -1,0 +1,139 @@
+{
+ "issue": 8672,
+ "title": "Typing \"{\" into the two-factor code field gives a 500 error",
+ "created": "2026-12-28T08:42:12Z",
+ "heads": {
+  "8715": "463e24c90f32057e3fb5e45507f51b6624533c9f",
+  "8718": "d8fad1f57a92821a15f481b20904af64e0e5bf41"
+ },
+ "relationship": "overlapping",
+ "overview": "Both pull requests aim to stop broken security key input from crashing the two-factor login page and the re-authentication page, and both add tests. #8715 moves the check into one shared function, `verify_webauthn_login`, and checks the input's shape. #8718 keeps the code on each page and catches errors inside a `try` block. This comparison comes from reading notes on the diffs; no tests were run.",
+ "differences": [
+  {
+   "text": "Code structure: #8715 has both pages call one shared function. #8718 changes each page separately and reads the JSON inside a `try` block.",
+   "evidence": [
+    {
+     "pr": 8715,
+     "file": "app/eventyay/eventyay_common/views/auth.py",
+     "quote": "            valid = verify_webauthn_login(self.request, self.user, self.request.POST.get('token', ''))"
+    },
+    {
+     "pr": 8715,
+     "file": "app/eventyay/control/views/user.py",
+     "quote": "            valid = verify_webauthn_login(self.request, self.request.user, r)"
+    },
+    {
+     "pr": 8718,
+     "file": "app/eventyay/eventyay_common/views/auth.py",
+     "quote": "resp = json.loads(self.request.POST.get('token'))"
+    },
+    {
+     "pr": 8718,
+     "file": "app/eventyay/control/views/user.py",
+     "quote": "resp = json.loads(r)"
+    }
+   ]
+  },
+  {
+   "text": "Input checks: #8715 explicitly rejects JSON that is not an object, and credential IDs that are present but not valid.",
+   "evidence": [
+    {
+     "pr": 8715,
+     "file": "app/eventyay/eventyay_common/views/auth.py",
+     "quote": "    if not isinstance(resp, dict):"
+    },
+    {
+     "pr": 8715,
+     "file": "app/eventyay/eventyay_common/views/auth.py",
+     "quote": "    if cred_id is not None and not _is_valid_credential_id(cred_id):"
+    }
+   ]
+  },
+  {
+   "text": "Errors caught: #8718's list includes database data errors and matches with more than one key. The #8715 line quoted here does not list those two.",
+   "evidence": [
+    {
+     "pr": 8715,
+     "file": "app/eventyay/eventyay_common/views/auth.py",
+     "quote": "    except (json.JSONDecodeError, ValueError, RecursionError):"
+    },
+    {
+     "pr": 8718,
+     "file": "app/eventyay/eventyay_common/views/auth.py",
+     "quote": "except (ValueError, RecursionError, DataError, WebAuthnDevice.MultipleObjectsReturned):"
+    }
+   ]
+  },
+  {
+   "text": "Session handling: #8715 also removes the stored challenge after a successful security key check. This goes beyond the crash described in the issue.",
+   "evidence": [
+    {
+     "pr": 8715,
+     "file": "app/eventyay/eventyay_common/views/auth.py",
+     "quote": "            request.session.pop('webauthn_challenge', None)"
+    }
+   ]
+  },
+  {
+   "text": "Tests: each adds its own test file. #8718 includes a case for data with no ID when the user has two unconfirmed keys, on both pages.",
+   "evidence": [
+    {
+     "pr": 8715,
+     "file": "app/tests/stable/test_2fa_malformed_json.py",
+     "quote": "    assert 'Invalid code, please try again.' in page.content.decode()"
+    },
+    {
+     "pr": 8718,
+     "file": "app/tests/stable/test_malformed_webauthn_response.py",
+     "quote": "def test_missing_id_with_two_pending_keys(authenticated_client, user):"
+    }
+   ]
+  }
+ ],
+ "check_first": [
+  "Run both test files. Also try `{`, `{not json}` and `{\"id\": ` on both pages. In #8715, check that the `testpass123` used in one re-authentication test is not simply a wrong or right password that hides what the test should show.",
+  "Test each branch with data with no ID while the user has two unconfirmed keys, and with an ID the database cannot accept. On re-authentication, also send JSON that is not an object, such as `[]`, especially to #8718.",
+  "Decide whether you want one shared function and the challenge removal (#8715), or separate changes on each page (#8718). If you pick #8715, confirm that a real security key login and re-authentication still work."
+ ],
+ "readers": [
+  {
+   "pr": 8715,
+   "summary": "This pull request moves the security key check from the two-factor login page and the re-authentication page into one shared function, `verify_webauthn_login`. The function rejects broken or unexpected input by returning False instead of crashing, and a new test file covers both pages (I only read the diff and did not run the tests).",
+   "not_covered": [],
+   "left_out": 0
+  },
+  {
+   "pr": 8718,
+   "summary": "This pull request stops unreadable security key data from crashing the two-factor login page and the re-authentication page: the data is now treated as a failed key. It also adds tests for both pages.",
+   "not_covered": [],
+   "left_out": 0
+  }
+ ],
+ "claims": {
+  "total": 21,
+  "kept": 21
+ },
+ "trace": [
+  {
+   "agent": "Reader #8715",
+   "seconds": 14.3,
+   "tokens_in": 9704,
+   "tokens_out": 1619,
+   "model": "claude-sonnet-5-6"
+  },
+  {
+   "agent": "Reader #8718",
+   "seconds": 9.4,
+   "tokens_in": 4760,
+   "tokens_out": 1175,
+   "model": "claude-sonnet-5-6"
+  },
+  {
+   "agent": "Comparer",
+   "seconds": 14.7,
+   "tokens_in": 4710,
+   "tokens_out": 1890,
+   "model": "claude-sonnet-5-6"
+  }
+ ]
+}

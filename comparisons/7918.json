@@ -1,0 +1,58 @@
+{
+ "issue": 7918,
+ "title": "Remove unused send_team_webhook task in eventyay_common",
+ "created": "2026-12-28T08:41:57Z",
+ "heads": {
+  "9010": "8d87ba44e5d399fea82f8d460117db4126d80cb8",
+  "9013": "6ecb0ed9e11abbdc193c1de6933be55b3af406a4"
+ },
+ "relationship": "same change",
+ "overview": "Based on the reader notes, PR 9010 and PR 9013 make the same removals in app/eventyay/eventyay_common/tasks.py. Both delete send_team_webhook and get_header_token, plus the requests, get_user_model and generate_sso_token imports. This matches the issue's proposal to delete both functions. I only had the notes and their quotes, not the full diffs.",
+ "differences": [],
+ "check_first": [
+  "Compare the two full diffs line by line. The notes show no difference, but they cannot rule out small ones such as blank lines or other formatting.",
+  "Search the codebase for any remaining use of send_team_webhook or get_header_token, then run linting and tests to confirm that no removed import is still needed.",
+  "Decide which one to merge using things the notes do not cover, such as who was agreed to work on the issue, CI status and merge conflicts."
+ ],
+ "readers": [
+  {
+   "pr": 9010,
+   "summary": "This pull request deletes the unused `send_team_webhook` task and its helper `get_header_token` from `eventyay_common/tasks.py`. It also removes three imports: `requests`, `get_user_model` and `generate_sso_token`.",
+   "not_covered": [],
+   "left_out": 0
+  },
+  {
+   "pr": 9013,
+   "summary": "This pull request deletes the unused `send_team_webhook` task and its helper `get_header_token` from `eventyay_common/tasks.py`. It also removes three imports: `requests`, `get_user_model` and `generate_sso_token`.",
+   "not_covered": [],
+   "left_out": 0
+  }
+ ],
+ "claims": {
+  "total": 14,
+  "kept": 14
+ },
+ "trace": [
+  {
+   "agent": "Reader #9010",
+   "seconds": 9.7,
+   "tokens_in": 3394,
+   "tokens_out": 633,
+   "model": "claude-sonnet-5-6"
+  },
+  {
+   "agent": "Reader #9013",
+   "seconds": 10.1,
+   "tokens_in": 3397,
+   "tokens_out": 635,
+   "model": "claude-sonnet-5-6"
+  },
+  {
+   "agent": "Comparer",
+   "seconds": 4.8,
+   "tokens_in": 3603,
+   "tokens_out": 385,
+   "model": "claude-sonnet-5-6"
+  }
+ ]
+}

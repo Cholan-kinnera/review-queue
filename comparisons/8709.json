@@ -1,0 +1,137 @@
+{
+ "issue": 8709,
+ "title": "Event page: let visitors open the venue in a map, get directions and copy the address",
+ "created": "2026-12-28T08:42:21Z",
+ "heads": {
+  "8728": "2d0ac9005d6c27dbdd228494875888117a60dfde",
+  "9014": "7940606a2f201b4b94cfbefec8c919b8f3728c56"
+ },
+ "relationship": "overlapping",
+ "overview": "Both pull requests add OpenStreetMap links, directions, address copying, a pin popup and tests to the event and meetup pages. They differ in the address card layout, which address text is a link, the fade behavior, the copy button and the message shown without a pin.",
+ "differences": [
+  {
+   "text": "Card layout: 8728 floats the card at the top right of the map from 768px wide and keeps it below the map on phones. The notes say 9014 places the card after the map, with no floating card. The issue asks for top right on desktop and along the bottom on phones and tablets.",
+   "evidence": [
+    {
+     "pr": 8728,
+     "file": "app/eventyay/static/pretixpresale/css/venue-map.css",
+     "quote": "On phones the map is small, so the card stays below it and never hides the pin. */"
+    }
+   ]
+  },
+  {
+   "text": "\"Getting here\" address: in 8728 it stays plain text when the venue is pinned. The issue asks for both addresses to open OpenStreetMap. 9014 links the address to OpenStreetMap.",
+   "evidence": [
+    {
+     "pr": 8728,
+     "file": "app/eventyay/presale/templates/pretixpresale/event/index.html",
+     "quote": "<p>{{ ev.location|event_localize|linebreaksbr }}</p>"
+    },
+    {
+     "pr": 9014,
+     "file": "app/eventyay/presale/templates/pretixpresale/event/index.html",
+     "quote": "<a href=\"{{ venue_map_links.open_in_map_url }}\" target=\"_blank\" rel=\"noopener noreferrer\">"
+    }
+   ]
+  },
+  {
+   "text": "Fading: 8728 fades the card on press or zoom. 9014 reacts to map move and zoom, and the notes found no separate press handler.",
+   "evidence": [
+    {
+     "pr": 8728,
+     "file": "app/eventyay/static/pretixpresale/js/ui/public_geo.js",
+     "quote": "map.on(\"zoomstart\", fade);"
+    },
+    {
+     "pr": 9014,
+     "file": "app/eventyay/static/pretixpresale/js/ui/public_geo.js",
+     "quote": "  map.on(\"movestart zoomstart\", () => setCardInteracting(true));"
+    }
+   ]
+  },
+  {
+   "text": "Copy button: 9014 shows an icon with a \"Copy address\" text label, while the issue asks for an icon button. 9014 also has a failure message. 8728 joins the address into one line before copying.",
+   "evidence": [
+    {
+     "pr": 9014,
+     "file": "app/eventyay/presale/templates/pretixpresale/event/index.html",
+     "quote": "data-copied-text=\"{% trans 'Address copied' %}\" data-failed-text=\"{% trans 'Could not copy the address' %}\">"
+    },
+    {
+     "pr": 8728,
+     "file": "app/eventyay/static/pretixpresale/js/ui/venue-address.js",
+     "quote": "const copied = await copyText(toSingleLine(button.dataset.address || \"\"));"
+    }
+   ]
+  },
+  {
+   "text": "No pin: 8728 tells visitors to open the address to search for it. 9014 puts a link to OpenStreetMap inside the message.",
+   "evidence": [
+    {
+     "pr": 8728,
+     "file": "app/eventyay/presale/templates/pretixpresale/event/index.html",
+     "quote": "<p class=\"venue-map-unavailable\">{% trans \"This address isn't pinned on a map yet. Open the address to search for it on OpenStreetMap.\" %}</p>"
+    },
+    {
+     "pr": 9014,
+     "file": "app/eventyay/presale/templates/pretixpresale/event/index.html",
+     "quote": "{% blocktrans with address_link=venue_map_links.open_in_map_url %}Map location is unavailable. <a href=\"{{ address_link }}\" target=\"_blank\" rel=\"noopener noreferrer\">Open the address in OpenStreetMap</a>.{% endblocktrans %}"
+    }
+   ]
+  }
+ ],
+ "check_first": [
+  "Decide the card layout and check both at 375px, 768px and desktop widths. Neither matches the issue's phone and tablet layout. Also agree the map size with PR 8439, which the issue says sets a fixed 650\u00d7400 box.",
+  "Test both addresses, pinned and unpinned, plus \"Get directions\" and copying a multi-line address. The notes do not say how 9014 handles line breaks when copying.",
+  "Press, drag and zoom the map to see when the card fades and returns. Check that the OpenStreetMap credit stays visible, and try keyboard and screen reader use."
+ ],
+ "readers": [
+  {
+   "pr": 8728,
+   "summary": "This pull request adds OpenStreetMap links, a \"Get directions\" button and a copy-address button for the venue on the event and meetup pages. It also makes the event page map full width, with a floating address card from 768px up, and adds a pin popup and tests.",
+   "not_covered": [
+    "A \"View larger map\" link under the map.",
+    "A link on the \"Getting here\" address when the venue is pinned. The issue asks for both addresses to open OpenStreetMap.",
+    "The address card on the map along the bottom on phones and tablets. In this diff it sits below the map on phones and top right from 768px."
+   ],
+   "left_out": 0
+  },
+  {
+   "pr": 9014,
+   "summary": "This pull request links the venue address to OpenStreetMap and adds \"Open in map\", \"Get directions\" and \"Copy address\" actions on the event and meetup pages. It also widens the map, adds a pin popup and a \"View larger map\" link, and adds tests.",
+   "not_covered": [
+    "An address card floating on the map (top right on desktop, along the bottom on phones and tablets). The diff sets the card to `position: static` with a top margin, and the templates place it after the map.",
+    "Fading the card when the visitor only presses the map. The diff reacts to map move and zoom events, and I found no separate press handler.",
+    "A copy icon button. The diff adds a button with both an icon and a visible \"Copy address\" text label."
+   ],
+   "left_out": 0
+  }
+ ],
+ "claims": {
+  "total": 22,
+  "kept": 21
+ },
+ "trace": [
+  {
+   "agent": "Reader #8728",
+   "seconds": 16.4,
+   "tokens_in": 14387,
+   "tokens_out": 1544,
+   "model": "claude-sonnet-5-6"
+  },
+  {
+   "agent": "Reader #9014",
+   "seconds": 23.5,
+   "tokens_in": 20686,
+   "tokens_out": 1874,
+   "model": "claude-sonnet-5-6"
+  },
+  {
+   "agent": "Comparer",
+   "seconds": 15.0,
+   "tokens_in": 5808,
+   "tokens_out": 1612,
+   "model": "claude-sonnet-5-6"
+  }
+ ]
+}

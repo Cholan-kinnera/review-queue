@@ -1,3 +1,5 @@
+import json
+import re
 import subprocess
 import tempfile
 import unittest
@@ -6,6 +8,7 @@ from pathlib import Path
 from unittest import mock
 
 import review_queue as build
+import review_queue_ai as ai
 import review_queue_cli as cli
 
 NOW = datetime(2026, 12, 28, 12, tzinfo=timezone.utc)
@@ -132,17 +135,20 @@ class Page(unittest.TestCase):
         items = [pr(1, issues=[shared], title=bad), pr(2, issues=[shared], title=bad, names=['Priority: ' + bad]),
                  pr(3, title=bad, ci='FAILURE', failed=[bad])]
         html = page(items, [issue(11, bad, f'### How did you find this?\n\n{bad}\n'), issue(10, bad)])
-        self.assertNotIn('<script>alert', html)
-        self.assertNotIn('" onmouseover', html)
-        self.assertEqual(html.count('<script>'), 1)
-        self.assertIn('{{CSP}}', html)
+        self.assertFalse('<script>alert' in html)
+        markup = re.sub(r'<script type="application/json".*?</script>', '', html, flags=re.S)   # checked as JSON below
+        self.assertFalse('" onmouseover' in markup)
+        self.assertEqual(html.count('<script>'), 2)   # ours: theme and app
+        data = re.search(r'<script type="application/json" id="data">(.*?)</script>', html, re.S)[1]
+        self.assertEqual(json.loads(data)['prs'][0]['title'], bad)
+        self.assertTrue('{{CSP}}' in markup)
 
     def test_empty_repo(self):
         self.assertIn('Nothing here right now', page([], []))
 
     def test_bots_are_separate(self):
         html = page([pr(1, kind='Bot')], [])
-        self.assertIn('0 pull requests are ready', html)
+        self.assertIn('0 are ready for a maintainer', html)
         found = build.analyse([pr(1, kind='Bot')], [], NOW)
         self.assertEqual([len(found['lanes'][n]) for n in ('maintainer', 'bots')], [0, 1])
 
@@ -158,6 +164,45 @@ class Page(unittest.TestCase):
             self.assertIn('HTTP 502', str(stopped.exception.code))
             self.assertEqual(out.read_text(), 'last good page')
             self.assertGreaterEqual(run.call_count, 2)
+
+
+PATCH = "@@ -1,2 +1,2 @@ def view\n-    old = json.loads(raw)\n+    new = read(raw,   user)\n context line"
+
+
+class Agents(unittest.TestCase):
+    def test_quotes_must_be_in_that_file(self):
+        patches = {'a.py': PATCH}
+        for file, quote, expected in (('a.py', 'new = read(raw, user)', True), ('a.py', '+    new = read(raw,   user)', True),
+                                      ('b.py', 'new = read(raw, user)', False), ('a.py', 'new = read(raw, admin)', False),
+                                      ('a.py', 'raw', False), ('a.py', 'def view', False)):
+            self.assertEqual(ai.quoted(patches, file, quote), expected, (file, quote))
+
+    def test_a_difference_needs_every_quote(self):
+        good = {'pr': 1, 'file': 'a.py', 'quote': 'context line'}
+        found = [{'text': 'kept', 'evidence': [good]}, {'text': 'half', 'evidence': [good, {**good, 'pr': 2}]}, {'text': 'none', 'evidence': []}]
+        self.assertEqual([d['text'] for d in ai.keep_proven(found, {1: {'a.py': PATCH}})], ['kept'])
+
+    def test_big_and_binary_files_are_reported(self):
+        files = [{'filename': 'uv.lock', 'patch': 'x' * 50}, {'filename': 'logo.png'}, {'filename': 'a.py', 'patch': 'y' * (ai.MAX_DIFF - 10)}]
+        patches, left_out = ai.pick_files(files)
+        self.assertEqual((list(patches), left_out), (['a.py'], ['logo.png', 'uv.lock']))
+
+    def test_old_comparison_is_hidden_after_a_new_commit(self):
+        result = {'issue': 7, 'heads': {'1': 'aaa', '2': 'bbb'}}
+        with tempfile.TemporaryDirectory() as folder, mock.patch.object(ai, 'SAVED', Path(folder)):
+            ai.save(result, Path(folder))
+            members = [{'number': 1, 'headRefOid': 'aaa'}, {'number': 2, 'headRefOid': 'bbb'}]
+            self.assertEqual(ai.load_current([({'number': 7}, members, [])]), {7: result})
+            members[1]['headRefOid'] = 'ccc'
+            self.assertEqual(ai.load_current([({'number': 7}, members, [])]), {})
+
+    def test_agent_text_is_escaped(self):
+        bad = '<img src=x onerror=alert(1)>'
+        c = {'issue': 7, 'title': bad, 'created': '2026-12-28T00:00:00Z', 'heads': {'1': 'a'}, 'relationship': 'overlapping', 'overview': bad,
+             'differences': [{'text': bad, 'evidence': [{'pr': 1, 'file': bad, 'quote': bad}]}], 'check_first': [bad],
+             'readers': [{'pr': 1, 'summary': bad, 'not_covered': [bad], 'left_out': 1}], 'claims': {'total': 2, 'kept': 1},
+             'trace': [{'agent': n, 'seconds': 2.0, 'tokens_in': 5, 'tokens_out': 5, 'model': 'm'} for n in ('Reader #1', 'Comparer')]}
+        self.assertNotIn('<img', build.comparison_html(c))
 
 
 class Check(unittest.TestCase):

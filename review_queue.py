@@ -23,13 +23,14 @@ FULL = f'{OWNER}/{REPO}'
 APPROVALS_NEEDED = 3   # Eventyay: .github/scripts/approval-labels-lib.mjs
 NEW_ISSUE_DAYS = 14
 HISTORY_DAYS = 180     # how far back "possibly related" looks
+DAILY = 30             # days in the opened/merged chart
 RELATED_MIN = 0.32     # word-overlap score, chosen by checking real matches by hand
 HOME = 'Cholan-kinnera/review-queue'   # where this tool lives
 HERE = Path(__file__).parent
 OUT = HERE / 'site' / 'index.html'
 
 PR_FIELDS = '''number title state isDraft createdAt mergeable additions deletions changedFiles
-author{login __typename} labels(first:30){nodes{name}}
+headRefOid author{login __typename} labels(first:30){nodes{name color}}
 files(first:100){nodes{path}}
 closingIssuesReferences(first:5){nodes{number title state repository{nameWithOwner}
   labels(first:20){nodes{name}}
@@ -45,13 +46,18 @@ LINKED_PRS = ' closedByPullRequestsReferences(first:5,includeClosedPrs:true){nod
 
 # ---------- fetching ----------
 
+REQUESTS = []   # seconds each GitHub request took, for the page's build report
+
+
 def graphql(query):
     """Run one GraphQL query; retry once, then fail the whole build."""
+    started = time.monotonic()
     for attempt in (1, 2):
         try:
             done = subprocess.run(['gh', 'api', 'graphql', '-f', f'query={query}'],
                                   capture_output=True, text=True, timeout=45)
             if done.returncode == 0:
+                REQUESTS.append(time.monotonic() - started)
                 return json.loads(done.stdout)['data']
             error = done.stderr.strip()
         except subprocess.TimeoutExpired:
@@ -98,11 +104,21 @@ def fetch_issues(window):
         after = f',after:"{page["pageInfo"]["endCursor"]}"'
 
 
+def fetch_daily(days):
+    """Pull requests opened and merged on each of these days: [(day, opened, merged)]."""
+    def count(name, what, day):
+        return f'{name}:search(type:ISSUE,first:1,query:"repo:{FULL} is:pr {what}:{day}"){{issueCount}}'
+    found = graphql('{' + ' '.join(count(f'o{i}', 'created', d) + count(f'm{i}', 'merged', d) for i, d in enumerate(days)) + '}')
+    return [(d, found[f'o{i}']['issueCount'], found[f'm{i}']['issueCount']) for i, d in enumerate(days)]
+
+
 def fetch(now):
     # Linked PRs are slow to fetch and only shown for new issues, so older windows skip them.
     windows = [(now - timedelta(days=d + 10), now - timedelta(days=d),
                 ISSUE_FIELDS + LINKED_PRS * (d < NEW_ISSUE_DAYS)) for d in range(0, HISTORY_DAYS, 10)]
     with ThreadPoolExecutor(4) as pool:
+        days = [f'{now - timedelta(days=d):%Y-%m-%d}' for d in range(DAILY, 0, -1)]   # complete days only
+        daily = [pool.submit(fetch_daily, days[i:i + 6]) for i in range(0, DAILY, 6)]
         numbers = open_pr_numbers()
         prs = {p['number']: p for p in fetch_prs(pool, numbers)}
         issues = {i['number']: i for found in pool.map(fetch_issues, windows) for i in found}
@@ -110,7 +126,8 @@ def fetch(now):
         unknown = [n for n, p in prs.items() if p['mergeable'] == 'UNKNOWN']
         prs.update({p['number']: p for p in fetch_prs(pool, unknown)})
     return ([p for p in prs.values() if p['state'] == 'OPEN'],
-            sorted(issues.values(), key=lambda i: i['number'], reverse=True))
+            sorted(issues.values(), key=lambda i: i['number'], reverse=True),
+            [row for part in daily for row in part.result()])
 
 
 # ---------- rules ----------
@@ -342,6 +359,23 @@ def age(created, now):
     return 'today' if days < 1 else '1 day' if days == 1 else f'{days} days'
 
 
+ICONS = json.loads((HERE / 'web' / 'icons.json').read_text()) if (HERE / 'web').exists() else {}   # not needed by the CLI
+
+
+def icon(name, cls=''):
+    return f'<svg class="i {cls}" viewBox="0 0 16 16" aria-hidden="true">{ICONS[name]}</svg>'
+
+
+def label_pills(item):
+    pills = ''
+    for label in item['labels']['nodes']:
+        if not label['name'].startswith('approvals:'):   # shown as circles instead
+            colour = label.get('color') or ''
+            colour = colour if re.fullmatch(r'[0-9a-fA-F]{6}', colour) else '888888'
+            pills += f'<span class="pill" style="--c:#{colour}">{escape(label["name"])}</span>'
+    return pills
+
+
 def tags(items, cls=''):
     return ''.join(f'<li class="{cls}">{escape(i)}</li>' for i in items)
 
@@ -357,34 +391,35 @@ def search_text(item):
 
 
 def pr_row(pr, reasons, now, lane):
-    facts = ''.join(f'<li class="warn">{escape(n)}</li>' for n in sorted(labels(pr)) if n.startswith('Priority:'))
-    facts += ''.join(f'<li class="{"warn" if lane == "author" else "ok" if r == "CI passing" else ""}">{escape(r)}</li>' for r in reasons)
+    n = pr['number']
+    facts = ''
+    for r in reasons:
+        good, bad = r == 'CI passing', lane == 'author'
+        facts += f'<li class="{"ok" if good else "warn" if bad else ""}">{icon("check-circle-fill" if good else "alert-fill" if bad else "dot-fill")}{escape(r)}</li>'
     for i in linked_issues(pr):
         verified = 'verified' in labels(i)
         closed = ', already closed' if i['state'] == 'CLOSED' else ''
-        facts += (f'<li class="{"ok" if verified else "warn"}">Issue {link("issues", i["number"])} '
-                  f'{"verified" if verified else "not verified"}{closed}</li>')
+        facts += (f'<li class="{"ok" if verified else "warn"}">{icon("issue-opened" if i["state"] == "OPEN" else "issue-closed")}'
+                  f'{link("issues", i["number"])} {"verified" if verified else "not verified"}{closed}</li>')
     if not linked_issues(pr) and lane != 'bots':
-        facts += '<li class="warn">No linked issue</li>'
-    n = pr['number']
-    return f'''<li class="row pr" data-text="{search_text(pr)}">
-<div class="what"><h3>{link("pull", n, pr["title"])}</h3>
-<p class="by">#{n} by {escape(login(pr))} <span class="go">{link("pull", n, "Files", "/files")}{link("pull", n, "Checks", "/checks")}</span></p>
+        facts += f'<li class="warn">{icon("alert-fill")}No linked issue</li>'
+    state = ('git-pull-request-draft', 'draft') if pr['isDraft'] else ('git-pull-request', 'open')
+    return f'''<li class="row" data-text="{search_text(pr)}">{icon(*state)}
+<div class="what"><h3>{link("pull", n, pr["title"])}{label_pills(pr)}</h3>
+<p class="by">#{n} opened {age(pr["createdAt"], now)}{"" if age(pr["createdAt"], now) == "today" else " ago"} by {escape(login(pr))}</p>
 <ul class="facts">{facts}</ul></div>
-<div class="cell" data-label="Approvals">{approval_mark(pr)}</div>
-<div class="cell" data-label="Lines"><span class="add">+{pr["additions"]}</span> <span class="del">−{pr["deletions"]}</span></div>
-<div class="cell" data-label="Open for">{age(pr["createdAt"], now)}</div></li>'''
+<div class="side">{approval_mark(pr)}<span class="size"><span class="add">+{pr["additions"]}</span> <span class="del">−{pr["deletions"]}</span></span>
+<span class="go">{link("pull", n, "Files", "/files")}{link("pull", n, "Checks", "/checks")}</span></div></li>'''
 
 
 def rows(items, now, lane):
     if not items:
         return '<p class="empty">Nothing here right now.</p>'
     tag = 'ol' if lane == 'maintainer' else 'ul'
-    head = '<div class="cols" aria-hidden="true"><span>Pull request</span><span>Approvals</span><span>Lines</span><span>Open for</span></div>'
-    return f'{head}<{tag} class="rows">{"".join(pr_row(p, why, now, lane) for p, why in items)}</{tag}>'
+    return f'<{tag} class="rows">{"".join(pr_row(p, why, now, lane) for p, why in items)}</{tag}>'
 
 
-def group_html(group, now):
+def group_html(group, now, compared=()):
     issue, members, merged = group
     head = ''.join(f'<th scope="col">{link("pull", p["number"])}<br><span>{escape(login(p))}</span></th>' for p in members)
     lines = [
@@ -402,22 +437,57 @@ def group_html(group, now):
                    for name, cell in lines)
     note = (f'<p class="note">Already linked to merged {", ".join(link("pull", n) for n in merged)}. '
             'Check whether anything is left to fix.</p>') if merged else ''
+    ai = f'. <a class="more" href="#compare-{issue["number"]}">Read the AI comparison</a>' if issue['number'] in compared else ''
     text = ' '.join([search_text(p) for p in members] + [escape(f'#{issue["number"]} {issue["title"]}'.lower(), quote=True)])
-    return f'''<article class="group" data-text="{text}"><h3>{link("issues", issue["number"], issue["title"])}</h3>
-<p class="by">Issue #{issue["number"]}, {len(members)} open pull request{"s" if len(members) > 1 else ""}</p>{note}
+    return f'''<article class="box group" data-text="{text}"><header>{icon("issue-opened" if issue["state"] == "OPEN" else "issue-closed", "open" if issue["state"] == "OPEN" else "merged")}<div><h3>{link("issues", issue["number"], issue["title"])}</h3>
+<p class="by">Issue #{issue["number"]}, {len(members)} open pull request{"s" if len(members) > 1 else ""}{ai}</p>{note}</div></header>
 <div class="scroll" tabindex="0" role="region" aria-label="Pull requests for issue {issue["number"]}"><table><thead><tr><td></td>{head}</tr></thead><tbody>{body}</tbody></table></div></article>'''
 
 
 def issue_row(issue, similar, now):
     verified = 'verified' in labels(issue)
     prs = issue['closedByPullRequestsReferences']['nodes']
-    linked = f'<li>Linked: {", ".join(link("pull", p["number"]) + " " + p["state"].lower() for p in prs)}</li>' if prs else ''
+    linked = f'<li>{icon("git-pull-request")}{", ".join(link("pull", p["number"]) + " " + p["state"].lower() for p in prs)}</li>' if prs else ''
     near = ''.join(f'<li>{link("issues", o["number"], o["title"])} <span>#{o["number"]}, {o["state"].lower()}</span></li>' for _, o in similar)
-    near = f'<div class="near"><p>Possibly related</p><ul>{near}</ul></div>' if near else ''
-    return f'''<li class="row" data-text="{search_text(issue)}" data-verified="{str(verified).lower()}">
-<div class="what"><h3>{link("issues", issue["number"], issue["title"])}</h3>
-<p class="by">#{issue["number"]} by {escape(login(issue))}, opened {age(issue["createdAt"], now)}{"" if age(issue["createdAt"], now) == "today" else " ago"}</p>
-<ul class="facts">{tags(["Verified" if verified else "Not verified"], "ok" if verified else "warn")}{tags(issue_facts(issue))}{linked}</ul>{near}</div></li>'''
+    near = f'<div class="near"><p>{icon("stack")}Possibly related</p><ul>{near}</ul></div>' if near else ''
+    opened = age(issue['createdAt'], now)
+    return f'''<li class="row" data-text="{search_text(issue)}" data-verified="{str(verified).lower()}">{icon("issue-opened", "open")}
+<div class="what"><h3>{link("issues", issue["number"], issue["title"])}{label_pills(issue)}</h3>
+<p class="by">#{issue["number"]} opened {opened}{"" if opened == "today" else " ago"} by {escape(login(issue))}</p>
+<ul class="facts">{"".join(f"<li>{icon('dot-fill')}{escape(f)}</li>" for f in issue_facts(issue))}{linked}</ul>{near}</div></li>'''
+
+
+def prose(text):
+    """Agent text: escaped first, then `names` in backticks become code."""
+    return re.sub(r'`([^`]+)`', r'<code>\1</code>', escape(text))
+
+
+def comparison_html(c):
+    """One agent run: its real timeline, then only the claims whose quotes were found in the diffs."""
+    readers, comparer = c['trace'][:-1], c['trace'][-1]
+    reading = max(t['seconds'] for t in readers)
+    total = reading + comparer['seconds']
+    bars = ''.join(
+        f'<li><span>{escape(t["agent"])}</span><i style="--from:{start / total:.4f};--to:{t["seconds"] / total:.4f}"></i>'
+        f'<b>{t["seconds"]:.0f} s</b><small>{t["tokens_in"] + t["tokens_out"]:,} tokens</small></li>'
+        for t, start in [(t, 0) for t in readers] + [(comparer, reading)])
+    differences = ''.join(
+        f'<li><p>{prose(d["text"])}</p>' + ''.join(
+            f'<div class="proof">{link("pull", e["pr"], tab="/files")}<div><small>{escape(e["file"])}</small><code>{escape(e["quote"].strip())}</code></div></div>'
+            for e in d['evidence']) + '</li>' for d in c['differences'])
+    readers_say = ''.join(
+        f'<li>{link("pull", x["pr"])} {prose(x["summary"])}'
+        + (f' <em>Not found in its diff: {prose("; ".join(x["not_covered"]))}</em>' if x['not_covered'] else '')
+        + (f' <em>{x["left_out"]} file(s) were not read.</em>' if x['left_out'] else '') + '</li>' for x in c['readers'])
+    dropped = c['claims']['total'] - c['claims']['kept']
+    return f'''<article class="box run" id="compare-{int(c["issue"])}" data-text="{escape(f"#{c['issue']} {c['title']} {' '.join('#' + h for h in c['heads'])}".lower(), quote=True)}">
+<header>{icon("hubot")}<div><h3>{link("issues", c["issue"], c["title"])}</h3><p class="by">Issue #{int(c["issue"])}, compared {escape(c["created"][:10])} by {escape(comparer["model"])}</p></div>
+<span class="kind">{escape(c["relationship"].capitalize())}</span></header>
+<div class="time"><ol class="bars">{bars}</ol><p>{icon("check-circle-fill", "ok")}{c["claims"]["kept"]} of {c["claims"]["total"]} claims kept{f". {dropped} dropped because the quote was not in the diff" if dropped else ""}
+<button type="button" class="btn replay">{icon("sync")}Replay</button></p></div>
+<div class="body"><p>{prose(c["overview"])}</p><h4>What each one does</h4><ul>{readers_say}</ul>
+{f"<h4>Differences</h4><ul class='diffs'>{differences}</ul>" if differences else "<p>No difference between them could be proven from the diffs.</p>"}
+<h4>Check before choosing</h4><ul>{"".join(f"<li>{prose(x)}</li>" for x in c["check_first"])}</ul></div></article>'''
 
 
 def missing_basics(prs):
@@ -439,7 +509,7 @@ def basics_table(listed):
 
 # ---------- results, shared by the page and the command line ----------
 
-def analyse(prs, issues, now):
+def analyse(prs, issues, now, daily=()):
     prs = sorted(prs, key=lambda p: p['createdAt'], reverse=True)
     people, bots = [p for p in prs if not is_bot(p)], [p for p in prs if is_bot(p)]
     lanes = {'maintainer': [], 'author': [], 'blocked': [], 'bots': [(p, next_actor(p)[1]) for p in bots]}
@@ -450,7 +520,7 @@ def analyse(prs, issues, now):
     since = iso(now - timedelta(days=NEW_ISSUE_DAYS))
     recent = [i for i in issues if i['createdAt'] > since and i['state'] == 'OPEN']
     return {'open': len(prs), 'lanes': lanes, 'groups': competing(people), 'recent': recent,
-            'similar': related(recent, issues), 'basics': missing_basics(people)}
+            'similar': related(recent, issues), 'basics': missing_basics(people), 'daily': list(daily), 'comparisons': {}}
 
 
 def pr_summary(pr, reasons=()):
@@ -476,46 +546,73 @@ def summary(found, now):
                         'possibly_related': [{'number': o['number'], 'title': o['title'], 'url': url('issues', o['number']),
                                               'state': o['state'].lower()} for _, o in found['similar'][i['number']]]}
                        for i in found['recent']],
+        'comparisons': list(found['comparisons'].values()),
         'missing_basics': [{**pr_summary(p), 'missing': {k: t for k, (t, m) in b.items() if m}} for p, b in found['basics']],
     }
 
 
-def render(found, now):
+def page_data(found, now, build):
+    """What the page's script needs: one entry per open pull request, and the daily counts."""
+    return {
+        'repo': FULL, 'updated': iso(now), 'build': build,
+        'daily': [{'day': d, 'opened': o, 'merged': m} for d, o, m in found['daily']],
+        'prs': [{'n': p['number'], 'title': p['title'], 'author': login(p), 'lane': lane, 'approvals': min(approvals(p), APPROVALS_NEEDED),
+                 'lines': p['additions'] + p['deletions'], 'created': p['createdAt']}
+                for lane, items in found['lanes'].items() for p, _ in items]}
+
+
+def render(found, now, build=None):
+    web = HERE / 'web'
     lanes = found['lanes']
     count = {name: len(items) for name, items in lanes.items()}
-    strip = ''.join(f'<i class="{name}" style="flex-grow:{n}"></i>' for name, n in count.items() if n)
-    font = base64.b64encode((HERE / 'fonts' / 'public-sans.woff2').read_bytes()).decode()
-    template = (HERE / 'template.html').read_text().replace('{{FONT}}', font)
+    font = base64.b64encode((HERE / 'fonts' / 'mona-sans.woff2').read_bytes()).decode()
+    template = (web / 'template.html').read_text()
+    for name, text in (('STYLE', (web / 'app.css').read_text()), ('FONT', font), ('SCRIPT', (web / 'app.js').read_text())):
+        template = template.replace('{{' + name + '}}', text)
+    template = re.sub(r'\{\{icon:([\w-]+)\}\}', lambda m: icon(m[1]), template)
 
-    def digest(tag):
-        inline = re.search(rf'<{tag}>(.*?)</{tag}>', template, re.S)[1]
-        return "'sha256-" + base64.b64encode(hashlib.sha256(inline.encode()).digest()).decode() + "'"
+    def digests(tag):
+        return ' '.join("'sha256-" + base64.b64encode(hashlib.sha256(code.encode()).digest()).decode() + "'"
+                        for code in re.findall(rf'<{tag}>(.*?)</{tag}>', template, re.S))
 
+    build = build or {'seconds': 0, 'requests': 0}
     recent = ''.join(issue_row(i, found['similar'][i['number']], now) for i in found['recent'])
+    runs = found['comparisons']
+    # "<" is escaped so a title can't close the script element early.
+    data = json.dumps(page_data(found, now, build)).replace('<', '\\u003c')
     values = {
-        'CSP': f"default-src 'none'; style-src {digest('style')}; style-src-attr 'unsafe-inline'; font-src data:; "
-               f"script-src {digest('script')}; base-uri 'none'; form-action 'none'",
-        'REPO': escape(FULL), 'HOME': escape(HOME), 'UPDATED': iso(now), 'UPDATED_TEXT': now.strftime('%d %b %Y, %H:%M UTC'),
-        'OPEN': str(found['open']), 'STRIP': strip,
+        'CSP': f"default-src 'none'; style-src {digests('style')}; style-src-attr 'unsafe-inline'; font-src data:; img-src data:; "
+               f"script-src {digests('script')}; connect-src 'self' https://api.github.com; base-uri 'none'; form-action 'none'",
+        'REPO': escape(FULL), 'HOME': escape(HOME), 'UPDATED': iso(now), 'UPDATED_TEXT': now.strftime('%d %b, %H:%M UTC'),
+        'DATA': data, 'OPEN': str(found['open']),
         **{f'N_{name.upper()}': str(n) for name, n in count.items()},
         **{name.upper(): rows(items, now, name) for name, items in lanes.items()},
         'N_COMPETING': str(len(found['groups'])),
-        'COMPETING': ''.join(group_html(g, now) for g in found['groups']) or '<p class="empty">No open pull requests share an issue.</p>',
+        'COMPETING': ''.join(group_html(g, now, runs) for g in found['groups']) or '<p class="empty">No open pull requests share an issue.</p>',
         'N_ISSUES': str(len(found['recent'])), 'DAYS': str(NEW_ISSUE_DAYS), 'HISTORY': str(HISTORY_DAYS),
         'ISSUES': f'<ul class="rows">{recent}</ul>' if recent else '<p class="empty">No new issues.</p>',
         'N_BASICS': str(len(found['basics'])), 'BASICS': basics_table(found['basics']),
+        'N_RUNS': str(len(runs)),
+        'RUNS': ''.join(comparison_html(c) for c in runs.values()) or '<p class="empty">No saved comparison matches the current commits. Run <code>review-queue compare ISSUE --run --save</code> to make one.</p>',
+        'BUILD_SECONDS': f'{build["seconds"]:.0f}', 'BUILD_REQUESTS': str(build['requests']),
+        'CLAIMS_KEPT': str(sum(c['claims']['kept'] for c in runs.values())), 'CLAIMS_TOTAL': str(sum(c['claims']['total'] for c in runs.values())),
+        'AGENT_CALLS': str(sum(len(c['trace']) for c in runs.values())),
     }
     # One pass, so text from GitHub that looks like a placeholder is never expanded.
     return re.sub(r'\{\{(\w+)\}\}', lambda m: values[m[1]], template)
 
 
 def main():
-    now = datetime.now(timezone.utc)
+    import review_queue_ai   # only reads saved comparisons here; building the page never calls a model
+    now, started = datetime.now(timezone.utc), time.monotonic()
     try:
-        found = analyse(*fetch(now), now)
+        prs, issues, daily = fetch(now)
     except RuntimeError as error:
         sys.exit(f'{error}\nKept the previous page.')
-    files = {OUT: render(found, now), OUT.with_name('queue.json'): json.dumps(summary(found, now))}
+    build = {'seconds': time.monotonic() - started, 'requests': len(REQUESTS)}
+    found = analyse(prs, issues, now, daily)
+    found['comparisons'] = review_queue_ai.load_current(found['groups'])
+    files = {OUT: render(found, now, build), OUT.with_name('queue.json'): json.dumps(summary(found, now))}
     OUT.parent.mkdir(exist_ok=True)
     for path, content in files.items():
         fresh = path.with_suffix('.tmp')

@@ -6,8 +6,10 @@ import sys
 import textwrap
 import urllib.request
 from datetime import datetime, timezone
+from pathlib import Path
 
 import review_queue as rq
+import review_queue_ai as ai
 
 DATA_URL = f'https://{rq.HOME.split("/")[0].lower()}.github.io/{rq.HOME.split("/")[1]}/queue.json'
 STOP_LABELS = ('On Hold', 'Discussion Required')
@@ -29,7 +31,8 @@ def load(live):
     if live:
         now = datetime.now(timezone.utc)
         print('Reading GitHub directly. This takes about a minute.', file=sys.stderr)
-        return rq.summary(rq.analyse(*rq.fetch(now), now), now)
+        prs, issues, _ = rq.fetch(now)
+        return rq.summary(rq.analyse(prs, issues, now), now)
     try:
         with urllib.request.urlopen(DATA_URL, timeout=20) as response:
             return json.load(response)
@@ -158,6 +161,38 @@ def show_basics(items):
         say('. '.join(f'{k}: {v}' for k, v in p['missing'].items()), 2)
 
 
+def show_comparison(c):
+    say(f'#{c["issue"]} {c["title"]}')
+    say(rq.url('issues', c['issue']), 2)
+    print()
+    say(f'{c["relationship"].capitalize()}. {c["overview"]}')
+    for d in c['differences']:
+        print()
+        say(f'- {d["text"]}')
+        for e in d['evidence']:
+            say(f'#{e["pr"]} {e["file"]}: {e["quote"].strip()}', 4)
+    print('\nCheck before choosing:')
+    for text in c['check_first']:
+        say(f'- {text}', 2)
+    for number in c['heads']:
+        say(rq.url('pull', number, '/files'), 2)
+    print()
+    say(f'AI-generated on {c["created"][:10]}. {c["claims"]["kept"]} of {c["claims"]["total"]} claims kept after checking their quotes. '
+        'A real quote does not prove the conclusion, so read the diffs.')
+
+
+def compare(args):
+    if args.run:
+        result = ai.compare(args.number, say=lambda text: print(text, file=sys.stderr))
+        if args.save:
+            print(f'Saved {ai.save(result, Path("comparisons"))}', file=sys.stderr)
+        return result
+    for result in load(False).get('comparisons', []):
+        if result['issue'] == args.number:
+            return result
+    raise RuntimeError(f'No published comparison for issue #{args.number}. Add --run to make one with your own Claude account.')
+
+
 LISTS = {
     'next': ('open pull requests waiting on a maintainer, in review order', lambda d: d['lanes']['maintainer'], show_prs),
     'same': ('open pull requests that fix the same issue', lambda d: d['same_issue'], show_same),
@@ -178,6 +213,11 @@ def main(argv=None):
     one = commands.add_parser('check', help='is an issue free to work on, or what is a pull request waiting for')
     one.add_argument('number', type=positive)
     one.add_argument('--json', action='store_true', help='print JSON')
+    pair = commands.add_parser('compare', help='AI comparison of the open pull requests for one issue')
+    pair.add_argument('number', type=positive, help='issue number')
+    pair.add_argument('--run', action='store_true', help='run the agents now, using your own Claude account')
+    pair.add_argument('--save', action='store_true', help='with --run: also write comparisons/NUMBER.json')
+    pair.add_argument('--json', action='store_true', help='print JSON')
     for name, (text, _, _) in LISTS.items():
         many = commands.add_parser(name, help=text)
         many.add_argument('-n', type=positive, default=10, help='how many to show (default 10)')
@@ -189,9 +229,13 @@ def main(argv=None):
             result = check(args.number)
             print(json.dumps(result, indent=2)) if args.json else show_check(result)
             return 0 if result.get('clear', True) else 1
+        if args.command == 'compare':
+            result = compare(args)
+            print(json.dumps(result, indent=2)) if args.json else show_comparison(result)
+            return 0
         data = load(args.live)
     except (RuntimeError, FileNotFoundError) as error:
-        print('This needs the GitHub CLI: https://cli.github.com' if isinstance(error, FileNotFoundError) else clean(error), file=sys.stderr)
+        print(f'Command not found: {error.filename}. See the README for what to install.' if isinstance(error, FileNotFoundError) else clean(error), file=sys.stderr)
         return 2
     _, pick, show = LISTS[args.command]
     items = pick(data)

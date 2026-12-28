@@ -1,0 +1,111 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{{CSP}}">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="What to review next on {{REPO}}, and which pull requests fix the same issue.">
+<title>Eventyay review queue</title>
+<style>{{STYLE}}</style>
+<script>try{const s=JSON.parse(localStorage.getItem('review-queue')||'{}');for(const k of ['theme','density','motion'])if(typeof s[k]==='string')document.documentElement.dataset[k]=s[k]}catch{}</script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<header class="top">
+<div class="bar">
+<p class="crumb">{{icon:checklist}}<a href="https://github.com/{{REPO}}">{{REPO}}</a><span aria-hidden="true">/</span><strong>Review queue</strong></p>
+<button type="button" class="btn find" id="find">{{icon:search}}<span>Search pull requests and issues</span><kbd>/</kbd></button>
+<button type="button" class="btn live" id="live" aria-pressed="true"><i></i><span>Connecting</span></button>
+<button type="button" class="btn square" id="gear" aria-label="Settings">{{icon:gear}}</button>
+</div>
+<nav aria-label="Views">
+<a href="#overview">{{icon:pulse}}Overview</a>
+<a href="#review">{{icon:git-pull-request}}Pull requests<b>{{N_MAINTAINER}}</b></a>
+<a href="#competing">{{icon:stack}}Same issue<b>{{N_COMPETING}}</b></a>
+<a href="#issues">{{icon:issue-opened}}New issues<b>{{N_ISSUES}}</b></a>
+<a href="#basics">{{icon:checklist}}Missing basics<b>{{N_BASICS}}</b></a>
+<a href="#agents">{{icon:hubot}}Agents<b>{{N_RUNS}}</b></a>
+<a href="#terminal">{{icon:terminal}}Terminal</a>
+<span class="ink" aria-hidden="true"></span>
+</nav>
+</header>
+<main id="main" tabindex="-1">
+
+<section id="overview">
+<div class="lead"><h1>{{OPEN}} open pull requests. {{N_MAINTAINER}} are ready for a maintainer.</h1>
+<p>Each dot is one open pull request. Point at a dot to read it, or click to open it on GitHub.</p></div>
+<div class="field">
+<div class="fieldbar"><div class="seg" role="radiogroup" aria-label="Group the dots by">
+<button type="button" role="radio" aria-checked="true" data-group="lane">Who acts next</button><button type="button" role="radio" aria-checked="false" data-group="approvals">Approvals</button><button type="button" role="radio" aria-checked="false" data-group="age">Age</button><button type="button" role="radio" aria-checked="false" data-group="size">Size</button></div>
+<ul class="legend"><li class="maintainer">Maintainer acts next</li><li class="author">Author acts next</li><li class="blocked">Draft or on hold</li><li class="bots">From bots</li></ul></div>
+<div id="dots"></div></div>
+<div class="two">
+<div class="box"><header><h2>Opened and merged each day</h2></header><div id="chart"></div>
+<details><summary>Show as a table</summary><div class="scroll" id="table" tabindex="0" role="region" aria-label="Daily counts"></div></details></div>
+<div class="box"><header><h2>Live activity</h2><label class="check"><input type="checkbox" id="people" checked> People only</label></header>
+<ul id="feed" aria-live="off"></ul><p class="foot" id="feednote">Waiting for GitHub.</p></div>
+</div>
+<p class="runline">{{icon:sync}}Last built <time id="updated" datetime="{{UPDATED}}">{{UPDATED_TEXT}}</time> in {{BUILD_SECONDS}} seconds with {{BUILD_REQUESTS}} GitHub requests. <strong id="stale" hidden>This is out of date, so check GitHub before acting.</strong></p>
+</section>
+
+<section id="review">
+<div class="lead"><h1>Pull requests</h1><p>Passing CI without conflicts comes first, then a verified issue, more approvals, fewer lines, and longest open.</p></div>
+<div class="tools"><input type="search" class="filter" aria-label="Filter pull requests" placeholder="Filter by title, number or author"></div>
+<div class="box list"><header><div class="seg plain" role="tablist" aria-label="Who acts next">
+<button type="button" role="tab" id="t-maintainer" aria-controls="maintainer" aria-selected="true">Maintainer <b>{{N_MAINTAINER}}</b></button><button type="button" role="tab" id="t-author" aria-controls="author" aria-selected="false">Author <b>{{N_AUTHOR}}</b></button><button type="button" role="tab" id="t-blocked" aria-controls="blocked" aria-selected="false">Draft or on hold <b>{{N_BLOCKED}}</b></button><button type="button" role="tab" id="t-bots" aria-controls="bots" aria-selected="false">Bots <b>{{N_BOTS}}</b></button></div></header>
+<div role="tabpanel" id="maintainer" aria-labelledby="t-maintainer">{{MAINTAINER}}</div><div role="tabpanel" id="author" aria-labelledby="t-author" hidden>{{AUTHOR}}</div><div role="tabpanel" id="blocked" aria-labelledby="t-blocked" hidden>{{BLOCKED}}</div><div role="tabpanel" id="bots" aria-labelledby="t-bots" hidden>{{BOTS}}</div>
+</div></section>
+
+<section id="competing"><div class="lead"><h1>Pull requests for the same issue</h1><p>Open pull requests that fix the same issue, or an issue that a merged one already links. The oldest is on the left. This page does not pick one.</p></div>
+<div class="tools"><input type="search" class="filter" aria-label="Filter groups" placeholder="Filter by title, number or author"></div>{{COMPETING}}</section>
+
+<section id="issues"><div class="lead"><h1>New issues</h1><p>Still open, from the last {{DAYS}} days. “Possibly related” compares wording with issues from the last {{HISTORY}} days, so read both before closing one.</p></div>
+<div class="tools"><input type="search" class="filter" aria-label="Filter issues" placeholder="Filter by title, number or author"><label class="check"><input type="checkbox" id="unverified"> Only not verified</label></div>
+<div class="box list">{{ISSUES}}</div></section>
+
+<section id="basics"><div class="lead"><h1>Missing basics</h1><p>Facts from GitHub, newest first. Something missing can be fine: a small fix may not need a test.</p></div>
+<div class="tools"><input type="search" class="filter" aria-label="Filter pull requests" placeholder="Filter by title, number or author"></div>{{BASICS}}</section>
+
+<section id="agents"><div class="lead"><h1>Agent comparisons</h1><p>When several people fix one issue, small AI agents read each diff and explain how the pull requests differ. They have no tools, never post to GitHub, and never pick a winner.</p></div>
+<ol class="steps"><li>{{icon:file-diff}}<strong>Readers</strong><span>One per pull request, side by side. Each lists what its diff does and quotes the line.</span></li>
+<li>{{icon:hubot}}<strong>Comparer</strong><span>Turns the readers’ notes into differences and things to check.</span></li>
+<li>{{icon:check-circle-fill}}<strong>Quote check</strong><span>Plain code, not AI. Drops a claim if its quote is not in the diff.</span></li></ol>
+<p class="runline">{{icon:pulse}}{{AGENT_CALLS}} agent calls shown here. {{CLAIMS_KEPT}} of {{CLAIMS_TOTAL}} claims kept. A real quote does not prove the conclusion, so read the diffs before deciding.</p>{{RUNS}}</section>
+
+<section id="terminal"><div class="lead"><h1>Use it in a terminal</h1><p>You need <a href="https://docs.astral.sh/uv/">uv</a>. The check command also needs a logged-in <a href="https://cli.github.com/">GitHub CLI</a>.</p></div>
+<h2>Install the command</h2>
+<div class="cmd"><code>uv tool install git+https://github.com/{{HOME}}</code><button type="button" class="btn">{{icon:copy}}<span>Copy</span></button></div>
+<h2>Before you start on an issue</h2><p>Shows whether it is verified, assigned, or already has a pull request, with links.</p>
+<div class="cmd"><code>review-queue check 7918</code><button type="button" class="btn">{{icon:copy}}<span>Copy</span></button></div>
+<h2>See what to review next</h2>
+<div class="cmd"><code>review-queue next -n 5</code><button type="button" class="btn">{{icon:copy}}<span>Copy</span></button></div>
+<h2>Compare pull requests with agents</h2><p>Uses your own Claude account.</p>
+<div class="cmd"><code>review-queue compare 7918 --run</code><button type="button" class="btn">{{icon:copy}}<span>Copy</span></button></div>
+<h2>Add the skill to Claude Code</h2><p>Then ask “Is Eventyay issue 7918 free to work on?”</p>
+<div class="cmd"><code>claude plugin marketplace add {{HOME}}</code><button type="button" class="btn">{{icon:copy}}<span>Copy</span></button></div>
+<div class="cmd"><code>claude plugin install review-queue@review-queue</code><button type="button" class="btn">{{icon:copy}}<span>Copy</span></button></div></section>
+<p class="none" role="status" hidden>Nothing matches that filter.</p>
+</main>
+<footer>Unofficial and read-only, made by a contributor. Not affiliated with GitHub. <a href="https://github.com/{{HOME}}#what-the-rules-mean">How it decides</a></footer>
+
+<dialog id="settings" aria-labelledby="s-title"><form method="dialog"><header><h2 id="s-title">Settings</h2><button class="btn square" aria-label="Close">{{icon:x}}</button></header>
+<fieldset class="themes"><legend>Theme</legend>
+<label data-theme="light"><input type="radio" name="theme" value="light"><i><u></u><u></u><u></u></i>Light</label>
+<label data-theme="dark"><input type="radio" name="theme" value="dark"><i><u></u><u></u><u></u></i>Dark</label>
+<label data-theme="dimmed"><input type="radio" name="theme" value="dimmed"><i><u></u><u></u><u></u></i>Dimmed</label>
+<label data-theme="contrast"><input type="radio" name="theme" value="contrast"><i><u></u><u></u><u></u></i>High contrast</label>
+<label class="auto"><input type="radio" name="theme" value="system"><i><u></u><u></u><u></u></i>Match system</label></fieldset>
+<fieldset><legend>Density</legend><label><input type="radio" name="density" value="comfortable"> Comfortable</label><label><input type="radio" name="density" value="compact"> Compact</label></fieldset>
+<fieldset><legend>Motion</legend><label><input type="radio" name="motion" value="system"> Match system</label><label><input type="radio" name="motion" value="full"> Full</label><label><input type="radio" name="motion" value="reduced"> Reduced</label></fieldset>
+<fieldset><legend>Start on</legend><label class="wide"><span class="vh">Start on</span><select name="start"><option value="overview">Overview</option><option value="review">Pull requests</option><option value="competing">Same issue</option><option value="issues">New issues</option></select></label></fieldset>
+<p>Live activity asks GitHub from your browser every 2 minutes. Settings stay in this browser.</p>
+<footer><button type="button" class="btn" id="reset">Reset settings</button><button class="btn primary">Done</button></footer></form></dialog>
+
+<dialog id="palette" aria-label="Search"><div class="ask">{{icon:search}}<input type="text" id="ask" role="combobox" aria-expanded="true" aria-controls="hits" aria-label="Search pull requests, issues and views" placeholder="Search by title, number or author" autocomplete="off" spellcheck="false"></div><ul id="hits" role="listbox" aria-label="Results"></ul></dialog>
+<div id="tip" role="tooltip" hidden></div>
+<div id="toast" role="status" hidden><span>New data is ready.</span><button type="button" class="btn">Reload</button></div>
+<script type="application/json" id="data">{{DATA}}</script>
+<script>{{SCRIPT}}</script>
+</body>
+</html>

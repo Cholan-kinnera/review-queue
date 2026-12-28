@@ -5,7 +5,7 @@
 - **Maintainers** see what to review next, and which pull requests compete: **[open the page](https://cholan-kinnera.github.io/review-queue/)**.
 - **Contributors** check that an issue is free before they write code.
 
-It reads public GitHub data, never writes to GitHub, and makes no AI calls. It is an unofficial project by a contributor.
+It reads public GitHub data and never writes to GitHub. The queue uses fixed rules, not AI. AI is used in one place: comparing pull requests that fix the same issue. It is an unofficial project by a contributor.
 
 ## Command line
 
@@ -23,8 +23,26 @@ review-queue check 7918
 | `same` | Open pull requests that fix the same issue |
 | `issues` | New issues, with similar older ones |
 | `basics` | Pull requests missing an issue, tests, screencast or passing CI |
+| `compare <issue>` | How the open pull requests for one issue differ, written by AI agents |
 
 Every result has a link. Add `--json` for scripts. `check` exits with 0 when nothing blocks the issue, 1 when something does, and 2 when it could not tell. The lists use the last published data; add `--live` to read GitHub now, which takes about a minute.
+
+## Agent comparisons
+
+```sh
+review-queue compare 7918          # read a published comparison
+review-queue compare 7918 --run    # make one now with your own Claude account
+```
+
+`--run` needs [Claude Code](https://claude.com/claude-code), a logged-in `gh`, and an issue with 2 to 4 open pull requests. It sends the public issue text and diffs to Claude.
+
+1. **Readers:** one agent per pull request lists what its diff does and quotes the lines.
+2. **Comparer:** one agent turns those notes into differences and things to check.
+3. **Quote check:** plain code drops every claim whose quote is not in the diff.
+
+The agents have no tools, so text hidden in a diff can't make them do anything. They are told not to pick a winner. A real quote does not prove the conclusion, so read the diffs before deciding.
+
+To publish one, run it with `--save` in a checkout of this project and commit `comparisons/<issue>.json`. The page hides a comparison as soon as one of its pull requests gets a new commit.
 
 ## Coding agents
 
@@ -59,6 +77,8 @@ It works alongside [Arnstack](https://github.com/fossasia/arnstack). Use this to
 
 **Missing basics** lists facts only. The page does not guess whether a PR was written by AI, and it does not score people.
 
+**Live activity** is fetched by your browser from GitHub's public events feed every 2 minutes. You can pause it.
+
 ## Known limits
 
 - Duplicate PRs that don't link an issue are not found.
@@ -75,4 +95,4 @@ python3 -m unittest test_review_queue.py
 python3 review_queue.py        # writes site/index.html and site/queue.json
 ```
 
-The font is [Public Sans](https://github.com/uswds/public-sans), under the [Open Font License](fonts/OFL.txt). The code is under the [MIT License](LICENSE).
+The font is [Mona Sans](https://github.com/github/mona-sans), under the [Open Font License](fonts/OFL.txt). The icons are [Octicons](https://github.com/primer/octicons), under the [MIT License](web/OCTICONS-LICENSE.txt). This project is not affiliated with GitHub. The code is under the [MIT License](LICENSE).
