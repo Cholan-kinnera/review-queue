@@ -1,0 +1,18 @@
+[build-system]
+requires = ["setuptools>=77"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "review-queue"
+version = "0.1.0"
+description = "Read-only review queue for fossasia/eventyay"
+readme = "README.md"
+requires-python = ">=3.10"
+license = "MIT"
+license-files = ["LICENSE"]
+
+[project.scripts]
+review-queue = "review_queue_cli:main"
+
+[tool.setuptools]
+py-modules = ["review_queue", "review_queue_cli"]

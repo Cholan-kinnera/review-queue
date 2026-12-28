@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{{CSP}}">
+<meta name="referrer" content="no-referrer">
+<meta name="description" content="What to review next on {{REPO}}, and which pull requests fix the same issue.">
+<title>Eventyay review queue</title>
+<style>
+@font-face{font-family:"Public Sans";src:url(data:font/woff2;base64,{{FONT}}) format("woff2");font-weight:100 900}
+:root{color-scheme:light dark;
+--side:light-dark(#e9eff1,#0f1b22);--page:light-dark(#fff,#15242d);--ink:light-dark(#14252e,#e4ecef);
+--quiet:light-dark(#526670,#9db0ba);--line:light-dark(#dbe4e7,#2a3f4a);--hover:light-dark(#f4f8f9,#1a2c36);
+--petrol:light-dark(#0b6170,#6cc7d6);--amber:light-dark(#8f4c00,#f0b060);--green:light-dark(#1d6b45,#79cfa2);--red:light-dark(#a3302c,#f19b95);
+--m:#17879a;--a:#c9822f;--b:#8a76a8;--d:#8b9da6}
+*{box-sizing:border-box}
+html{scroll-padding-top:4.5rem}
+body{margin:0;background:var(--page);color:var(--ink);font:.9375rem/1.5 "Public Sans",Ubuntu,sans-serif;font-variant-numeric:tabular-nums;display:grid;grid-template-columns:16rem minmax(0,1fr);min-height:100vh}
+a{color:inherit;text-decoration:none}a:hover{color:var(--petrol);text-decoration:underline;text-underline-offset:.2em}
+:focus-visible{outline:2px solid var(--petrol);outline-offset:2px;border-radius:3px}
+.skip{position:absolute;left:-99rem}.skip:focus{left:1rem;top:1rem;background:var(--page);padding:.5rem 1rem;z-index:3}
+aside{background:var(--side);border-right:1px solid var(--line);padding:1.25rem .75rem;position:sticky;top:0;height:100vh;overflow-y:auto;display:flex;flex-direction:column}
+.name{font-size:1.05rem;font-weight:700;margin:0 .75rem;letter-spacing:-.01em}
+.repo{margin:0 .75rem 1.25rem;font-size:.85rem;color:var(--quiet)}
+nav a{display:flex;justify-content:space-between;gap:.5rem;padding:.42rem .75rem;border-radius:5px;color:var(--ink)}
+nav a:hover{background:var(--line);text-decoration:none;color:var(--ink)}
+nav a[aria-current]{background:var(--page);font-weight:650;box-shadow:inset 3px 0 var(--petrol)}
+nav b{font-weight:500;color:var(--quiet)}nav hr{border:0;border-top:1px solid var(--line);margin:.75rem}
+.foot{margin:auto .75rem 0;padding-top:1.5rem;font-size:.82rem;color:var(--quiet)}.foot p{margin:.25rem 0}.foot a{text-decoration:underline;text-underline-offset:.2em}
+#stale{color:var(--amber);font-weight:650}
+.top{position:sticky;top:0;background:var(--page);border-bottom:1px solid var(--line);padding:.65rem 2rem;z-index:2;display:flex;gap:1.25rem;align-items:center}
+input[type=search]{font:inherit;color:inherit;background:var(--side);border:1px solid var(--line);border-radius:5px;padding:.42rem .75rem;width:min(26rem,100%)}
+input::placeholder{color:var(--quiet);opacity:1}
+.strip{display:flex;gap:2px;flex:1;height:8px;border-radius:4px;overflow:hidden}
+.strip i{min-width:4px}.maintainer{background:var(--m)}.author{background:var(--a)}.blocked{background:var(--b)}.bots{background:var(--d)}
+main{padding:1.75rem 2rem 4rem;max-width:78rem}
+h1,h2{font-size:1.5rem;line-height:1.2;letter-spacing:-.015em;margin:0;font-weight:700;text-wrap:balance}
+.lead{margin:.4rem 0 1.25rem;color:var(--quiet);max-width:72ch}
+.lead a{text-decoration:underline;text-underline-offset:.2em}
+.cols,.pr{display:grid;grid-template-columns:minmax(0,1fr) 5rem 8.5rem 4.5rem;gap:1rem}
+.cols{font-size:.82rem;color:var(--quiet);padding:.4rem .75rem;border-bottom:1px solid var(--line)}
+ol.rows,ul.rows{list-style:none;margin:0;padding:0;counter-reset:n}
+.row{padding:.85rem .75rem;border-bottom:1px solid var(--line)}.row:hover{background:var(--hover)}
+ol .pr{counter-increment:n;grid-template-columns:1.6rem minmax(0,1fr) 5rem 8.5rem 4.5rem}
+ol .pr::before{content:counter(n);color:var(--quiet);font-weight:600;text-align:right;line-height:1.45}
+.cols:has(+ol){padding-left:3.35rem}
+h3{font-size:.98rem;line-height:1.4;margin:0;font-weight:620;overflow-wrap:anywhere}
+.by{margin:.05rem 0 0;color:var(--quiet);font-size:.86rem}
+.go a{margin-left:.9rem;color:var(--petrol)}
+.facts{list-style:none;display:flex;flex-wrap:wrap;gap:.1rem 1.15rem;margin:.35rem 0 0;padding:0;font-size:.86rem}
+.facts li::before{content:"";display:inline-block;width:.45rem;height:.45rem;border-radius:50%;background:var(--quiet);margin-right:.45rem;vertical-align:.08em}
+.facts .ok::before{background:var(--green)}.facts .warn::before{background:var(--amber)}
+.facts a{color:var(--petrol)}
+.cell{white-space:nowrap;font-size:.9rem}.add{color:var(--green)}.del{color:var(--red)}
+.pips{display:inline-flex;gap:3px;vertical-align:middle}.pips i{width:.7rem;height:.7rem;border:1.5px solid var(--petrol);border-radius:50%}.pips .on{background:var(--petrol)}
+.near{margin-top:.5rem;font-size:.86rem;border-left:2px solid var(--amber);padding-left:.75rem}.near p{margin:0;color:var(--quiet)}.near ul{margin:0;padding:0;list-style:none}
+.near span,th span{color:var(--quiet);font-weight:400}
+.group{margin-top:2rem}.note{margin:.4rem 0 0;color:var(--amber)}.note a{text-decoration:underline}
+.scroll{overflow-x:auto;margin-top:.6rem;border:1px solid var(--line);border-radius:6px}
+table{border-collapse:collapse;width:100%}
+th,td{padding:.45rem .9rem;text-align:left;vertical-align:top;border-top:1px solid var(--line);min-width:6.5rem}thead th,thead td{border-top:0;background:var(--side)}
+.group tbody th{color:var(--quiet);font-weight:400;width:8rem}.group td,.group thead th{min-width:13rem}.group thead td{min-width:0}
+.basics tbody th{min-width:18rem;font-weight:600}.missing{color:var(--amber);font-weight:620}
+.empty{color:var(--quiet)}label.check{display:inline-flex;gap:.5rem;margin-bottom:.5rem;cursor:pointer}
+.cmd{display:flex;align-items:center;gap:.75rem;background:var(--side);border:1px solid var(--line);border-radius:6px;padding:.5rem .5rem .5rem .9rem;margin:.5rem 0 .25rem;max-width:62rem}
+.cmd code{flex:1;overflow-x:auto;white-space:pre;font:.85rem/1.6 ui-monospace,"Ubuntu Mono",monospace}
+button{font:inherit;font-size:.86rem;color:var(--ink);background:var(--page);border:1px solid var(--line);border-radius:5px;padding:.25rem .7rem;cursor:pointer}button:hover{border-color:var(--petrol)}
+#terminal h3{margin-top:1.75rem}#terminal p{margin:.2rem 0;max-width:72ch}
+[hidden]{display:none!important}
+@media(max-width:60rem){body{display:block}aside{position:static;height:auto;border-right:0;border-bottom:1px solid var(--line);padding:1rem .25rem}
+nav{display:flex;flex-wrap:wrap;gap:0 .25rem}nav hr{display:none}.repo{margin-bottom:.5rem}.foot{padding-top:.5rem;margin-top:0}
+nav a[aria-current]{box-shadow:inset 0 -3px var(--petrol)}.top{padding:.65rem 1rem}.strip{display:none}main{padding:1.25rem 1rem 3rem}}
+@media(max-width:44rem){.cols{display:none}.pr,ol .pr{display:flex;flex-wrap:wrap;gap:.35rem 1.25rem}ol .pr::before{display:none}.what{width:100%}
+.cell::before{content:attr(data-label) " ";color:var(--quiet)}.row{padding-inline:0}}
+</style>
+</head>
+<body>
+<a class="skip" href="#main">Skip to the queue</a>
+<aside>
+<h1 class="name">Review queue</h1>
+<p class="repo"><a href="https://github.com/{{REPO}}/pulls">{{REPO}}</a></p>
+<nav aria-label="Views">
+<a href="#review">Review next <b>{{N_MAINTAINER}}</b></a>
+<a href="#competing">Same issue <b>{{N_COMPETING}}</b></a>
+<a href="#basics">Missing basics <b>{{N_BASICS}}</b></a>
+<a href="#issues">New issues <b>{{N_ISSUES}}</b></a>
+<hr>
+<a href="#author">Waiting on author <b>{{N_AUTHOR}}</b></a>
+<a href="#blocked">Draft or on hold <b>{{N_BLOCKED}}</b></a>
+<a href="#bots">From bots <b>{{N_BOTS}}</b></a>
+<hr>
+<a href="#terminal">Use it in a terminal</a>
+</nav>
+<div class="foot"><p>Updated <time id="updated" datetime="{{UPDATED}}">{{UPDATED_TEXT}}</time></p>
+<p id="stale" hidden>Out of date. Check GitHub before acting.</p>
+<p>Unofficial and read-only. <a href="https://github.com/{{HOME}}#what-the-rules-mean">How it decides</a></p></div>
+</aside>
+<div>
+<div class="top"><input type="search" id="q" aria-label="Filter by title, number or author" placeholder="Filter by title, number or author">
+<div class="strip" role="img" aria-label="{{OPEN}} open: {{N_MAINTAINER}} waiting on a maintainer, {{N_AUTHOR}} on the author, {{N_BLOCKED}} draft or on hold, {{N_BOTS}} from bots" title="{{OPEN}} open: {{N_MAINTAINER}} waiting on a maintainer, {{N_AUTHOR}} on the author, {{N_BLOCKED}} draft or on hold, {{N_BOTS}} from bots">{{STRIP}}</div></div>
+<main id="main" tabindex="-1">
+<p id="none" class="empty" role="status" hidden>Nothing in this view matches. The numbers in the menu show where the matches are.</p>
+<section id="review"><h2>{{N_MAINTAINER}} pull requests are ready for a maintainer</h2>
+<p class="lead">Passing CI without conflicts comes first, then a verified issue, more approvals, fewer lines, and longest open.</p>{{MAINTAINER}}</section>
+<section id="competing"><h2>Pull requests for the same issue</h2>
+<p class="lead">Open pull requests that fix the same issue, or an issue that a merged one already links. The oldest is on the left. This page does not pick one.</p>{{COMPETING}}</section>
+<section id="basics"><h2>Missing basics</h2>
+<p class="lead">Facts from GitHub, newest first. Something missing can be fine: a small fix may not need a test.</p>{{BASICS}}</section>
+<section id="issues"><h2>New issues</h2>
+<p class="lead">Still open, from the last {{DAYS}} days. “Possibly related” compares wording with issues from the last {{HISTORY}} days, so read both before closing one.</p>
+<label class="check"><input type="checkbox" id="unverified"> Show only issues that are not verified</label>{{ISSUES}}</section>
+<section id="author"><h2>Waiting on the author</h2>
+<p class="lead">A conflict, failing CI, a missing screencast or a change request newer than the last commit.</p>{{AUTHOR}}</section>
+<section id="blocked"><h2>Draft or on hold</h2><p class="lead">Not ready for review.</p>{{BLOCKED}}</section>
+<section id="bots"><h2>From bots</h2><p class="lead">Mostly dependency updates, newest first.</p>{{BOTS}}</section>
+<section id="terminal"><h2>Use it in a terminal</h2>
+<p class="lead">You need <a href="https://docs.astral.sh/uv/">uv</a>. The check command also needs a logged-in <a href="https://cli.github.com/">GitHub CLI</a>.</p>
+<h3>Install the command</h3>
+<div class="cmd"><code>uv tool install git+https://github.com/{{HOME}}</code><button type="button">Copy</button></div>
+<h3>Before you start on an issue</h3><p>Shows whether it is verified, assigned, or already has a pull request, with links.</p>
+<div class="cmd"><code>review-queue check 7918</code><button type="button">Copy</button></div>
+<h3>See what to review next</h3>
+<div class="cmd"><code>review-queue next -n 5</code><button type="button">Copy</button></div>
+<h3>Add the skill to Claude Code</h3><p>Then ask “Is Eventyay issue 7918 free to work on?”</p>
+<div class="cmd"><code>claude plugin marketplace add {{HOME}}</code><button type="button">Copy</button></div>
+<div class="cmd"><code>claude plugin install review-queue@review-queue</code><button type="button">Copy</button></div>
+</section>
+</main></div>
+<script>
+const views=[...document.querySelectorAll('main>section')],nav=[...document.querySelectorAll('nav a')];
+const q=document.getElementById('q'),only=document.getElementById('unverified'),none=document.getElementById('none');
+let current=views[0].id;
+for(const a of nav){const b=a.querySelector('b');if(b)b.dataset.all=b.textContent}
+function filter(){
+  const text=q.value.trim().toLowerCase();
+  for(const el of document.querySelectorAll('[data-text]'))
+    el.hidden=!el.dataset.text.includes(text)||(only.checked&&el.dataset.verified==='true');
+  for(const a of nav){const b=a.querySelector('b');if(b)b.textContent=text?document.querySelectorAll(a.hash+' [data-text]:not([hidden])').length:b.dataset.all}
+  const view=document.getElementById(current);
+  none.hidden=!!view.querySelector('[data-text]:not([hidden])')||!view.querySelector('[data-text]');
+}
+function show(){
+  const id=location.hash.slice(1);
+  if(views.some(v=>v.id===id))current=id;
+  for(const v of views)v.hidden=v.id!==current;
+  for(const a of nav)a.hash==='#'+current?a.setAttribute('aria-current','page'):a.removeAttribute('aria-current');
+  filter();
+}
+addEventListener('hashchange',()=>{show();if(location.hash!=='#main')document.getElementById(current).scrollIntoView()});
+q.addEventListener('input',filter);only.addEventListener('change',filter);
+for(const b of document.querySelectorAll('.cmd button'))b.addEventListener('click',async()=>{
+  try{await navigator.clipboard.writeText(b.previousElementSibling.textContent);b.textContent='Copied'}
+  catch{getSelection().selectAllChildren(b.previousElementSibling);b.textContent='Selected'}
+  setTimeout(()=>b.textContent='Copy',2000)});
+document.getElementById('stale').hidden=Date.now()-new Date(document.getElementById('updated').dateTime)<8*36e5;
+show();
+</script>
+</body>
+</html>

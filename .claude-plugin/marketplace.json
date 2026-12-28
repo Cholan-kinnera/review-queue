@@ -1,0 +1,8 @@
+{
+  "name": "review-queue",
+  "description": "Review queue for fossasia/eventyay",
+  "owner": { "name": "Cholan-kinnera" },
+  "plugins": [
+    { "name": "review-queue", "source": "./", "description": "Check whether an Eventyay issue is free to work on, and see which pull requests need review." }
+  ]
+}
